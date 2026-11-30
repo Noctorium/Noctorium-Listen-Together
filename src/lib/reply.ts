@@ -4,6 +4,20 @@ import type { User } from "./store.ts"
 
 export const problem = (message: string, status: number) => Response.json({ error: message }, { status })
 
+/** Presses, per listener and server instance: far more than anybody makes, and few enough that nobody floods a room. */
+const MOST = 60
+const WITHIN_MS = 15_000
+const presses = new Map<number, number[]>()
+
+export function tooMany(userId: number, now = Date.now()): boolean {
+  const recent = (presses.get(userId) ?? []).filter((at) => now - at < WITHIN_MS)
+  if (presses.size > 5_000) presses.clear()
+  presses.set(userId, recent)
+  if (recent.length >= MOST) return true
+  recent.push(now)
+  return false
+}
+
 /** Runs `then` for somebody signed in, and says no to anybody else. */
 export async function signedIn(request: Request, then: (user: User) => Promise<Response>): Promise<Response> {
   try {
@@ -13,6 +27,7 @@ export async function signedIn(request: Request, then: (user: User) => Promise<R
     }
     const user = await whoIs(request)
     if (!user) return problem("Sign in with your Noctorium account to listen together", 401)
+    if (request.method === "POST" && tooMany(user.id)) return problem("That is a lot at once; wait a moment", 429)
     return await then(user)
   } catch (error) {
     if (error instanceof Refused) return problem(error.message, 409)

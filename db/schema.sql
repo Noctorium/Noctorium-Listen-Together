@@ -1,7 +1,7 @@
 -- Rooms and who is in them. Safe to run more than once. No account is kept here: only the id, name and picture the
 -- account server gave for each listener, while they are in a room.
 
-CREATE TABLE IF NOT EXISTS rooms (
+CREATE TABLE IF NOT EXISTS listen_rooms (
     code       TEXT        PRIMARY KEY,
     -- One room per listener: making another replaces it.
     owner_id   BIGINT      NOT NULL UNIQUE,
@@ -11,8 +11,8 @@ CREATE TABLE IF NOT EXISTS rooms (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS members (
-    code      TEXT        NOT NULL REFERENCES rooms(code) ON DELETE CASCADE,
+CREATE TABLE IF NOT EXISTS listen_members (
+    code      TEXT        NOT NULL REFERENCES listen_rooms(code) ON DELETE CASCADE,
     user_id   BIGINT      NOT NULL,
     name      TEXT        NOT NULL,
     avatar    TEXT,
@@ -21,4 +21,4 @@ CREATE TABLE IF NOT EXISTS members (
     PRIMARY KEY (code, user_id)
 );
 
-CREATE INDEX IF NOT EXISTS rooms_updated_at_idx ON rooms (updated_at);
+CREATE INDEX IF NOT EXISTS listen_rooms_updated_at_idx ON listen_rooms (updated_at);

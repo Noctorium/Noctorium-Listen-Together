@@ -5,6 +5,17 @@ export default {
   async headers() {
     return [
       {
+        // The web player and the apps' own pages are on other addresses. They say who they are with a token, never
+        // with a cookie, which a browser does not send to "*".
+        source: "/api/:path*",
+        headers: [
+          { key: "Access-Control-Allow-Origin", value: "*" },
+          { key: "Access-Control-Allow-Methods", value: "GET,POST,DELETE,OPTIONS" },
+          { key: "Access-Control-Allow-Headers", value: "Content-Type, Authorization" },
+          { key: "Access-Control-Max-Age", value: "86400" },
+        ],
+      },
+      {
         source: "/:path*",
         headers: [
           // Nobody frames a room to have its listeners press things they cannot see.

@@ -1,5 +1,5 @@
 import { inRoom, problem } from "@/lib/reply"
-import { touch, view } from "@/lib/store"
+import { stillHere, touch, view } from "@/lib/store"
 import { nudge, watchRoom } from "@/lib/watch"
 
 export const runtime = "nodejs"
@@ -32,7 +32,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ code
         })
         const here = setInterval(() => {
           send(": here\n\n")
-          touch(code, user).catch((error) => console.error("touch", error))
+          stillHere(code, user.id).catch((error) => console.error("still here", error))
         }, HERE_MS)
         const enough = setTimeout(() => close(), LASTS_MS)
         close = () => {

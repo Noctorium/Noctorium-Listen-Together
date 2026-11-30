@@ -1,7 +1,7 @@
 # Noctorium Listen Together
 
 Rooms where people with a Noctorium account hear the same song at the same moment. A Next.js service for Vercel, with
-a page of its own to try it on. No Noctorium app uses it yet.
+a page of its own for whoever has no Noctorium.
 
 ## How it works
 
@@ -22,7 +22,7 @@ a page of its own to try it on. No Noctorium app uses it yet.
 | `POST /api/rooms` | Makes a room: `{ "code" }`. One each; a new one replaces the last. Unused for a day, it goes. |
 | `GET /api/rooms/CODE/events` | Joins, and streams the room at each change. Reconnect when it ends (under five minutes). |
 | `GET /api/rooms/CODE` | Joins, and the room once, for an app that cannot hold a stream: ask every few seconds. |
-| `POST /api/rooms/CODE` | Does something: an `Action` in [room.ts](src/lib/room.ts), such as `{"type":"pause"}`. |
+| `POST /api/rooms/CODE` | Does something: an `Action` in [room.ts](src/lib/room.ts), such as `{"type":"pause"}`. At most 60 in 15 seconds. |
 | `DELETE /api/rooms/CODE` | Leaves. |
 | `GET /api/time` | The server's clock. |
 

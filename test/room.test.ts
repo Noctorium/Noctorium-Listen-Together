@@ -90,6 +90,24 @@ test("removing keeps on what was on, unless it was that", () => {
   assert.equal(positionAt(itself, 50_000), 0)
 })
 
+test("a song played now goes ahead and starts, for whoever has the controls", () => {
+  const room = act(filled(), { type: "everyone", on: false })
+  const now = act(room, { type: "add", track: song("d"), now: true }, host, 50_000)
+  assert.deepEqual([now.at, now.queue[1].title, positionAt(now, 50_000)], [1, "d", 0])
+  const asked = act(room, { type: "add", track: song("d"), now: true }, guest)
+  assert.deepEqual([asked.at, asked.queue.at(-1)!.title], [0, "d"])
+})
+
+test("moving keeps on what is on", () => {
+  const room = act(filled(), { type: "next" })
+  const titles = (r: Room) => r.queue.map((q) => q.title).join("")
+  const moved = act(room, { type: "move", item: room.queue[0].item, to: 2 })
+  assert.deepEqual([titles(moved), moved.queue[moved.at].title], ["bca", "b"])
+  const itself = act(room, { type: "move", item: room.queue[1].item, to: 99 })
+  assert.deepEqual([titles(itself), itself.queue[itself.at].title], ["acb", "b"])
+  assert.equal(act(room, { type: "move", item: "gone", to: 0 }), room)
+})
+
 test("a queue has an end", () => {
   let room = newRoom(1, 0)
   for (let i = 0; i < MOST_QUEUED; i++) room = act(room, { type: "add", track: song("a") })

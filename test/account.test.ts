@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import { after, before, test } from "node:test"
 import { AccountsDown, whoIs } from "../src/lib/account.ts"
-import { signedIn } from "../src/lib/reply.ts"
+import { signedIn, tooMany } from "../src/lib/reply.ts"
 
 let asked = 0
 let down = false
@@ -42,6 +42,13 @@ test("nobody signed in, nothing done", async () => {
   assert.equal(reply.status, 401)
   assert.equal((await signedIn(ask({ authorization: "Bearer forged" }), async () => Response.json({}))).status, 401)
   assert.equal(ran, false)
+})
+
+test("nobody floods a room", () => {
+  for (let i = 0; i < 60; i++) assert.equal(tooMany(99, 1_000), false)
+  assert.equal(tooMany(99, 1_000), true)
+  assert.equal(tooMany(98, 1_000), false)
+  assert.equal(tooMany(99, 20_000), false)
 })
 
 test("another site's form cannot use this site's cookie", async () => {

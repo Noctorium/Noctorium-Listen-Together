@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { before, test } from "node:test"
 import { db, local } from "../src/lib/db.ts"
 import { Refused, type Track } from "../src/lib/room.ts"
-import { act, create, leave, touch, view } from "../src/lib/store.ts"
+import { act, create, leave, stillHere, touch, view } from "../src/lib/store.ts"
 import { nudge, watchRoom } from "../src/lib/watch.ts"
 import { clockOffset, correction, learnLag } from "../src/lib/sync.ts"
 
@@ -21,6 +21,9 @@ test("a room is made, joined and left", async () => {
   const seen = (await view(code))!
   assert.deepEqual(seen.members.map((m) => [m.name, m.host, m.avatar]), [["Ada", true, null], ["Bo", false, bo.avatar]])
   await leave(code, bo.id)
+  assert.deepEqual((await view(code))!.members.map((m) => m.name), ["Ada"])
+  // A stream that has not noticed yet does not bring them back.
+  await stillHere(code, bo.id)
   assert.deepEqual((await view(code))!.members.map((m) => m.name), ["Ada"])
   assert.equal(await touch("AAAAAA", ada), false)
   assert.equal(await view("AAAAAA"), null)
@@ -48,8 +51,8 @@ test("when the host goes, whoever has been there longest takes over", async () =
   await touch(code, ada)
   await touch(code, bo)
   await touch(code, { id: 3, name: "Cy", avatar: null })
-  await db()`UPDATE members SET seen_at = now() - interval '5 minutes' WHERE code = ${code} AND user_id = 1`
-  await db()`UPDATE members SET joined_at = now() - interval '1 minute' WHERE code = ${code} AND user_id = 2`
+  await db()`UPDATE listen_members SET seen_at = now() - interval '5 minutes' WHERE code = ${code} AND user_id = 1`
+  await db()`UPDATE listen_members SET joined_at = now() - interval '1 minute' WHERE code = ${code} AND user_id = 2`
   const seen = (await view(code))!
   assert.equal(seen.room.hostId, 2)
   assert.deepEqual(seen.members.map((m) => m.name), ["Bo", "Cy"])

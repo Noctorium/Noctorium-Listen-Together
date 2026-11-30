@@ -33,7 +33,8 @@ export type Action =
   | { type: "play" | "pause" | "next" | "previous" }
   | { type: "seek"; positionMs: number }
   | { type: "jump" | "remove" | "ended"; item: string }
-  | { type: "add"; track: Track; next?: boolean }
+  | { type: "add"; track: Track; next?: boolean; now?: boolean }
+  | { type: "move"; item: string; to: number }
   | { type: "everyone"; on: boolean }
 
 export class Refused extends Error {}
@@ -66,9 +67,11 @@ export function apply(room: Room, action: Action, user: { id: number; name: stri
       const added: Queued = { ...action.track, item: newItem(), by: user.name }
       const queue = [...room.queue]
       // Only whoever may change the queue may put a song ahead of the others'.
-      if (action.next && may && song) queue.splice(room.at + 1, 0, added)
+      const ahead = (action.next || action.now) && may && song
+      if (ahead) queue.splice(room.at + 1, 0, added)
       else queue.push(added)
       const changed = { ...room, queue }
+      if (ahead && action.now) return start(changed, room.at + 1, now)
       // Nothing was on: this is.
       return song ? changed : start(changed, queue.length - 1, now)
     }
@@ -103,6 +106,15 @@ export function apply(room: Room, action: Action, user: { id: number; name: stri
     case "jump": {
       const index = room.queue.findIndex((q) => q.item === action.item)
       return index < 0 ? room : start(room, index, now)
+    }
+    case "move": {
+      const from = room.queue.findIndex((q) => q.item === action.item)
+      if (from < 0) return room
+      const queue = [...room.queue]
+      const [moved] = queue.splice(from, 1)
+      queue.splice(Math.max(0, Math.min(action.to, queue.length)), 0, moved)
+      // What is on stays on, wherever it has gone; past the end of the queue, there is nothing to keep on.
+      return { ...room, queue, at: song ? queue.indexOf(song) : room.at }
     }
     case "remove": {
       const index = room.queue.findIndex((q) => q.item === action.item)
@@ -140,7 +152,8 @@ export function cleanTrack(value: unknown): Track | null {
   const url = address(v.url)
   if (!url || !HOSTS[provider].test(url.hostname)) return null
   const id = text(v.id, 200)
-  if (provider === "SOUNDCLOUD" ? !/^[\w:/-]+$/.test(id) : !/^[\w-]{11}$/.test(id)) return null
+  // SoundCloud's is its number in some Noctoriums and its address in others.
+  if (provider === "SOUNDCLOUD" ? !/^[\w:/.%@+~-]+$/.test(id) : !/^[\w-]{11}$/.test(id)) return null
   const title = text(v.title, 300)
   if (!title) return null
   const duration = typeof v.durationMs === "number" && v.durationMs > 0 && v.durationMs < 86_400_000 ? Math.round(v.durationMs) : null
@@ -165,8 +178,10 @@ export function cleanAction(value: unknown): Action | null {
       return typeof v.item === "string" ? { type: v.type, item: v.item } : null
     case "add": {
       const track = cleanTrack(v.track)
-      return track && { type: "add", track, next: v.next === true }
+      return track && { type: "add", track, next: v.next === true, now: v.now === true }
     }
+    case "move":
+      return typeof v.item === "string" && Number.isInteger(v.to) ? { type: "move", item: v.item, to: v.to as number } : null
     case "everyone":
       return typeof v.on === "boolean" ? { type: "everyone", on: v.on } : null
     default:
