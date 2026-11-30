@@ -1,0 +1,131 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { LEAD_MS, MOST_QUEUED, Refused, apply, cleanAction, cleanCode, cleanTrack, newCode, newRoom, positionAt, type Action, type Room, type Track } from "../src/lib/room.ts"
+
+const host = { id: 1, name: "Ada" }
+const guest = { id: 2, name: "Bo" }
+const song = (id: string, durationMs: number | null = 200_000): Track => ({
+  provider: "YOUTUBE_MUSIC", id: id.padEnd(11, "x"), title: id, artist: "A", durationMs, artwork: null, url: `https://music.youtube.com/watch?v=${id.padEnd(11, "x")}`,
+})
+
+let items = 0
+const act = (room: Room, action: Action, user = host, now = 0) => apply(room, action, user, now, () => `i${++items}`)
+const filled = (now = 0) => ["a", "b", "c"].reduce((room, id) => act(room, { type: "add", track: song(id) }, host, now), newRoom(1, now))
+
+test("the first song added starts, a moment ahead so everyone has it loaded", () => {
+  const room = filled(1_000)
+  assert.equal(room.at, 0)
+  assert.equal(room.playing, true)
+  assert.equal(positionAt(room, 1_000), 0)
+  assert.equal(positionAt(room, 1_000 + LEAD_MS + 5_000), 5_000)
+})
+
+test("pausing keeps the place and playing carries on from it", () => {
+  let room = filled(0)
+  room = act(room, { type: "pause" }, host, LEAD_MS + 10_000)
+  assert.equal(positionAt(room, 99_000), 10_000)
+  room = act(room, { type: "play" }, host, 100_000)
+  assert.equal(positionAt(room, 101_000), 11_000)
+  // Pressed again, by somebody whose page had not caught up: nothing moves.
+  assert.equal(act(room, { type: "play" }, host, 105_000), room)
+})
+
+test("a seek is kept inside the song", () => {
+  assert.equal(act(filled(), { type: "seek", positionMs: 999_999 }).positionMs, 200_000)
+  assert.equal(act(filled(), { type: "seek", positionMs: -5 }).positionMs, 0)
+})
+
+test("a song's end moves the room on once, however many say so", () => {
+  const room = filled()
+  const on = room.queue[0].item
+  const next = act(room, { type: "ended", item: on }, guest, 201_000)
+  assert.equal(next.at, 1)
+  assert.equal(act(next, { type: "ended", item: on }, host, 201_050), next)
+})
+
+test("without the controls, saying a song has ended early skips nothing", () => {
+  const room = act(filled(), { type: "everyone", on: false })
+  assert.equal(act(room, { type: "ended", item: room.queue[0].item }, guest, 20_000), room)
+  assert.equal(act(room, { type: "ended", item: room.queue[0].item }, guest, 199_000).at, 1)
+  const unknown = act(act(newRoom(1, 0), { type: "add", track: song("z", null) }), { type: "everyone", on: false })
+  assert.equal(act(unknown, { type: "ended", item: unknown.queue[0].item }, guest, 1e9), unknown)
+})
+
+test("the host decides who has the controls; anyone may add", () => {
+  const room = act(filled(), { type: "everyone", on: false })
+  for (const action of [{ type: "pause" }, { type: "next" }, { type: "seek", positionMs: 1 }, { type: "jump", item: room.queue[2].item }, { type: "remove", item: room.queue[2].item }] as Action[]) {
+    assert.throws(() => act(room, action, guest), Refused, action.type)
+  }
+  assert.throws(() => act(filled(), { type: "everyone", on: false }, guest), Refused)
+  const added = act(room, { type: "add", track: song("d"), next: true }, guest)
+  // Added, but not ahead of everyone else's.
+  assert.equal(added.queue.at(-1)!.title, "d")
+  assert.equal(added.queue.at(-1)!.by, "Bo")
+  assert.equal(act(room, { type: "add", track: song("e"), next: true }, host).queue[1].title, "e")
+})
+
+test("the end of the queue stops, and the next song added starts it again", () => {
+  let room = filled()
+  for (let i = 0; i < 3; i++) room = act(room, { type: "next" })
+  assert.deepEqual([room.at, room.playing], [3, false])
+  assert.equal(act(room, { type: "next" }).at, 3)
+  room = act(room, { type: "add", track: song("d") })
+  assert.deepEqual([room.at, room.playing, room.queue[room.at].title], [3, true, "d"])
+})
+
+test("previous goes back, or to the start well into a song", () => {
+  const room = act(filled(), { type: "next" })
+  assert.equal(act(room, { type: "previous" }, host, 1_000).at, 0)
+  assert.equal(act(room, { type: "previous" }, host, 60_000).at, 1)
+  assert.equal(act(filled(), { type: "previous" }).at, 0)
+})
+
+test("removing keeps on what was on, unless it was that", () => {
+  const room = act(filled(), { type: "next" }, host, 0)
+  const before = act(room, { type: "remove", item: room.queue[0].item }, host, 50_000)
+  assert.equal(before.queue[before.at].title, "b")
+  assert.equal(positionAt(before, 50_000), positionAt(room, 50_000))
+  const itself = act(room, { type: "remove", item: room.queue[1].item }, host, 50_000)
+  assert.equal(itself.queue[itself.at].title, "c")
+  assert.equal(positionAt(itself, 50_000), 0)
+})
+
+test("a queue has an end", () => {
+  let room = newRoom(1, 0)
+  for (let i = 0; i < MOST_QUEUED; i++) room = act(room, { type: "add", track: song("a") })
+  assert.throws(() => act(room, { type: "add", track: song("a") }), Refused)
+})
+
+test("only songs every player can be handed safely get in", () => {
+  const good = song("dQw4w9WgXcQ")
+  assert.deepEqual(cleanTrack(good), good)
+  for (const bad of [
+    { ...good, url: "https://evil.test/watch?v=dQw4w9WgXcQ" },
+    { ...good, url: "javascript:alert(1)" },
+    { ...good, url: "http://music.youtube.com/watch" },
+    { ...good, id: "<script>xx" },
+    { ...good, provider: "constructor" },
+    { ...good, provider: ["YOUTUBE_MUSIC"] },
+    { ...good, title: "  " },
+    null,
+    "x",
+  ]) assert.equal(cleanTrack(bad), null, JSON.stringify(bad))
+  assert.equal(cleanTrack({ ...good, artwork: "javascript:alert(1)" })!.artwork, null)
+  assert.equal(cleanTrack({ ...good, durationMs: -1 })!.durationMs, null)
+  // Nothing but the fields a song has.
+  assert.equal("extra" in cleanTrack({ ...good, extra: "x" })!, false)
+})
+
+test("only actions are actions", () => {
+  assert.deepEqual(cleanAction({ type: "pause", extra: 1 }), { type: "pause" })
+  for (const bad of [null, {}, { type: "seek" }, { type: "seek", positionMs: NaN }, { type: "jump" }, { type: "add" }, { type: "everyone", on: 1 }, { type: "hostId" }]) {
+    assert.equal(cleanAction(bad), null, JSON.stringify(bad))
+  }
+})
+
+test("codes are read out loud", () => {
+  const code = newCode(() => 3)
+  assert.equal(cleanCode(` ${code.slice(0, 3).toLowerCase()}-${code.slice(3)} `), code)
+  assert.equal(cleanCode("ABC"), null)
+  assert.equal(cleanCode("ABCDE0"), null)
+})
