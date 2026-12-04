@@ -78,7 +78,8 @@ export async function view(code: string): Promise<View | null> {
     code,
     version,
     now: Date.now(),
-    room,
+    // The guests' passes stay here; their names are on the songs they added.
+    room: { ...room, guests: undefined },
     members: there.map((m) => ({ id: Number(m.user_id), name: m.name, avatar: m.avatar, host: Number(m.user_id) === room.hostId })),
   }
 }
@@ -92,14 +93,23 @@ async function save(code: string, room: Room, version: number): Promise<boolean>
 }
 
 /** Does `action` to the room as it is at that moment, however many others are doing things to it. */
-export async function act(code: string, action: Action, user: User): Promise<void> {
+export const act = (code: string, action: Action, user: User) => change(code, (room, now, newItem) => apply(room, action, user, now, newItem))
+
+/** Changes the room as it is at that moment, trying again while others change it too. */
+export async function change(code: string, by: (room: Room, now: number, newItem: () => string) => Room): Promise<Room> {
   for (let attempt = 0; attempt < 12; attempt++) {
     const [row] = await db()`SELECT state, version FROM listen_rooms WHERE code = ${code}`
     if (!row) throw new Refused("That room has ended")
     const room = row.state as Room
-    const changed = apply(room, action, user, Date.now(), () => randomBytes(6).toString("base64url"))
-    if (changed === room || (await save(code, changed, Number(row.version)))) return
+    const changed = by(room, Date.now(), () => randomBytes(6).toString("base64url"))
+    if (changed === room || (await save(code, changed, Number(row.version)))) return changed
     await new Promise((done) => setTimeout(done, randomInt(40)))
   }
   throw new Refused("The room is busy; try that again")
+}
+
+/** The room as it is kept, guests' passes and all: for the server only, never sent as it is. */
+export async function roomState(code: string): Promise<Room | null> {
+  const [row] = await db()`SELECT state FROM listen_rooms WHERE code = ${code}`
+  return row ? (row.state as Room) : null
 }

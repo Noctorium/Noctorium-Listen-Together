@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { LEAD_MS, MOST_QUEUED, Refused, apply, cleanAction, cleanCode, cleanTrack, newCode, newRoom, positionAt, type Action, type Room, type Track } from "../src/lib/room.ts"
+import { GUEST_EVERY_MS, GUEST_HOURS, GUEST_WAITING, LEAD_MS, MOST_QUEUED, Refused, admitGuest, apply, cleanAction, cleanCode, cleanTrack, guestAdds, guestTag, newCode, newRoom, positionAt, type Action, type Room, type Track } from "../src/lib/room.ts"
 
 const host = { id: 1, name: "Ada" }
 const guest = { id: 2, name: "Bo" }
@@ -146,4 +146,50 @@ test("codes are read out loud", () => {
   assert.equal(cleanCode(` ${code.slice(0, 3).toLowerCase()}-${code.slice(3)} `), code)
   assert.equal(cleanCode("ABC"), null)
   assert.equal(cleanCode("ABCDE0"), null)
+})
+
+test("only the host starts a party, and ending it ends every guest's pass", () => {
+  assert.throws(() => act(newRoom(1, 0), { type: "party", on: true }, guest), Refused)
+  const party = act(newRoom(1, 0), { type: "party", on: true })
+  assert.equal(party.party, true)
+  const ended = act(admitGuest(party, "key-a", "Cy", 0), { type: "party", on: false })
+  assert.deepEqual(ended.guests, {})
+  assert.throws(() => guestAdds(ended, "key-a", song("z"), 1, () => "g"), Refused)
+  assert.deepEqual(cleanAction({ type: "party", on: true }), { type: "party", on: true })
+})
+
+test("nobody joins a room that is not having a party, or without a name", () => {
+  assert.throws(() => admitGuest(newRoom(1, 0), "key-a", "Cy", 0), Refused)
+  const party = act(newRoom(1, 0), { type: "party", on: true })
+  assert.throws(() => admitGuest(party, "key-a", "   ", 0), Refused)
+  assert.equal(admitGuest(party, "key-a", "  Cy  ", 0).guests?.["key-a"].name, "Cy")
+})
+
+test("a guest adds to the end, once every 30 seconds, with at most 5 waiting", () => {
+  let room = admitGuest(act(filled(), { type: "party", on: true }), "key-a", "Cy", 0)
+  room = guestAdds(room, "key-a", song("g1"), 0, () => "g1")
+  const added = room.queue.at(-1)!
+  assert.equal(added.by, "Cy")
+  assert.equal(added.guest, guestTag("key-a"))
+  assert.equal(room.at, 0, "a guest's song waits its turn")
+  assert.throws(() => guestAdds(room, "key-a", song("g2"), GUEST_EVERY_MS - 1, () => "g2"), /Wait 1 seconds/)
+  for (let i = 2; i <= GUEST_WAITING; i++) room = guestAdds(room, "key-a", song(`g${i}`), i * GUEST_EVERY_MS, () => `g${i}`)
+  assert.throws(() => guestAdds(room, "key-a", song("g9"), 99 * GUEST_EVERY_MS, () => "g9"), /5 songs waiting/)
+  // Once one of theirs has played, another may come.
+  const played = { ...room, at: room.queue.findIndex((q) => q.item === "g1") }
+  assert.ok(guestAdds(played, "key-a", song("g9"), 99 * GUEST_EVERY_MS, () => "g9"))
+  // Another guest's pass is their own.
+  assert.throws(() => guestAdds(room, "key-b", song("x"), 99 * GUEST_EVERY_MS, () => "x"), Refused)
+})
+
+test("a guest's pass runs out", () => {
+  const room = admitGuest(act(newRoom(1, 0), { type: "party", on: true }), "key-a", "Cy", 0)
+  assert.throws(() => guestAdds(room, "key-a", song("late"), GUEST_HOURS * 3_600_000 + 1, () => "late"), /run out/)
+})
+
+test("the host can take a guest's song out", () => {
+  let room = admitGuest(act(filled(), { type: "party", on: true }), "key-a", "Cy", 0)
+  room = guestAdds(room, "key-a", song("g1"), 0, () => "g1")
+  assert.throws(() => act({ ...room, everyone: false }, { type: "remove", item: "g1" }, guest), Refused)
+  assert.equal(act(room, { type: "remove", item: "g1" }).queue.some((q) => q.item === "g1"), false)
 })

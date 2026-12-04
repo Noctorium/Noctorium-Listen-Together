@@ -13,13 +13,20 @@ export type Track = {
   url: string
 }
 
-/** `item` tells two of the same song apart. */
-export type Queued = Track & { item: string; by: string }
+/** `item` tells two of the same song apart. `guest`, a party guest's tag, says which guest added it. */
+export type Queued = Track & { item: string; by: string; guest?: string }
+
+/** Somebody at a party without an account, by a name they typed, until a party's guest pass runs out. */
+export type Guest = { name: string; until: number; lastAdd: number | null }
 
 export type Room = {
   hostId: number
   /** Whether everyone may play, pause, skip and change the queue, or the host alone. Anyone may add a song. */
   everyone: boolean
+  /** A party: anybody with the room's party link may add songs, signed in or not. */
+  party?: boolean
+  /** The party's guests, by the hash of the pass in their cookie. */
+  guests?: Record<string, Guest>
   queue: Queued[]
   /** Which of the queue is on; the queue's length when it has all been played. */
   at: number
@@ -36,8 +43,53 @@ export type Action =
   | { type: "add"; track: Track; next?: boolean; now?: boolean }
   | { type: "move"; item: string; to: number }
   | { type: "everyone"; on: boolean }
+  | { type: "party"; on: boolean }
 
 export class Refused extends Error {}
+
+/** A guest's pass lasts a party's evening; they add a song at most this often, and have at most this many waiting. */
+export const GUEST_HOURS = 12
+export const GUEST_EVERY_MS = 30_000
+export const GUEST_WAITING = 5
+export const MOST_GUESTS = 200
+
+/** Lets somebody into the party as `name`, by the hash of their new pass. */
+export function admitGuest(room: Room, key: string, name: string, now: number): Room {
+  if (!room.party) throw new Refused("This room is not having a party")
+  const guests = Object.fromEntries(Object.entries(room.guests ?? {}).filter(([, g]) => g.until > now))
+  if (Object.keys(guests).length >= MOST_GUESTS) throw new Refused("This party is full")
+  const clean = text(name, 40)
+  if (!clean) throw new Refused("Say who you are")
+  return { ...room, guests: { ...guests, [key]: { name: clean, until: now + GUEST_HOURS * 3_600_000, lastAdd: null } } }
+}
+
+/** The guest whose pass hashes to `key`, while the party and the pass last. */
+export const guestOf = (room: Room, key: string, now: number): Guest | null => {
+  const guest = room.party ? room.guests?.[key] : undefined
+  return guest && guest.until > now ? guest : null
+}
+
+/** What tells a guest's songs apart in the queue: part of their key, which says nothing of the pass. */
+export const guestTag = (key: string) => key.slice(0, 12)
+
+/** A guest adds a song to the end of the queue: once every 30 seconds, and up to 5 waiting at a time. */
+export function guestAdds(room: Room, key: string, track: Track, now: number, newItem: () => string): Room {
+  const guest = guestOf(room, key, now)
+  if (!guest) throw new Refused("Your party pass has run out; open the party's link again")
+  const wait = guest.lastAdd === null ? 0 : GUEST_EVERY_MS - (now - guest.lastAdd)
+  if (wait > 0) throw new Refused(`Wait ${Math.ceil(wait / 1000)} seconds before adding another`)
+  const tag = guestTag(key)
+  const waiting = room.queue.filter((q, i) => i > room.at && q.guest === tag).length
+  if (waiting >= GUEST_WAITING) throw new Refused(`You have ${GUEST_WAITING} songs waiting; add more once one has played`)
+  const item = newItem()
+  // Nobody's id: a guest is never the host and never has the controls.
+  const added = apply(room, { type: "add", track }, { id: -1, name: guest.name }, now, () => item)
+  return {
+    ...added,
+    queue: added.queue.map((q) => (q.item === item ? { ...q, guest: tag } : q)),
+    guests: { ...room.guests, [key]: { ...guest, lastAdd: now } },
+  }
+}
 
 export const MOST_QUEUED = 300
 
@@ -86,6 +138,10 @@ export function apply(room: Room, action: Action, user: { id: number; name: stri
     case "everyone":
       if (!host) throw new Refused("Only the host can change who has the controls")
       return { ...room, everyone: action.on }
+    case "party":
+      if (!host) throw new Refused("Only the host can start or end a party")
+      // Ending it ends every guest's pass with it.
+      return action.on ? { ...room, party: true } : { ...room, party: false, guests: {} }
   }
   if (!may) throw new Refused("Only the host has the controls in this room")
   switch (action.type) {
@@ -183,7 +239,8 @@ export function cleanAction(value: unknown): Action | null {
     case "move":
       return typeof v.item === "string" && Number.isInteger(v.to) ? { type: "move", item: v.item, to: v.to as number } : null
     case "everyone":
-      return typeof v.on === "boolean" ? { type: "everyone", on: v.on } : null
+    case "party":
+      return typeof v.on === "boolean" ? { type: v.type, on: v.on } : null
     default:
       return null
   }

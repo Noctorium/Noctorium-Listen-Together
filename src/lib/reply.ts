@@ -7,9 +7,10 @@ export const problem = (message: string, status: number) => Response.json({ erro
 /** Presses, per listener and server instance: far more than anybody makes, and few enough that nobody floods a room. */
 const MOST = 60
 const WITHIN_MS = 15_000
-const presses = new Map<number, number[]>()
+const presses = new Map<number | string, number[]>()
 
-export function tooMany(userId: number, now = Date.now()): boolean {
+/** `userId` is an account's id, or a party guest's pass or address. */
+export function tooMany(userId: number | string, now = Date.now()): boolean {
   const recent = (presses.get(userId) ?? []).filter((at) => now - at < WITHIN_MS)
   if (presses.size > 5_000) presses.clear()
   presses.set(userId, recent)
